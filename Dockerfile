@@ -1,8 +1,12 @@
-FROM python:3.12-slim AS builder
-COPY app/requirements.txt /tmp/requirements.txt
-RUN pip install --no-cache-dir -r /tmp/requirements.txt --target /install
+# ---------- Builder stage ----------
+FROM python:3.12.7-alpine3.20 AS builder
 
-FROM python:3.12-slim
+COPY app/requirements.txt /tmp/requirements.txt
+RUN pip install --no-cache-dir --default-timeout=120 --retries 5 \
+    -r /tmp/requirements.txt --target /install
+
+# ---------- Runtime stage ----------
+FROM python:3.12.7-alpine3.20
 
 LABEL org.opencontainers.image.title="flask-devops-platform" \
       org.opencontainers.image.description="Flask app with /, /health, /metrics" \
@@ -19,7 +23,7 @@ ENV PYTHONPATH=/install:/app \
 WORKDIR /app
 COPY app/ /app/app/
 
-RUN adduser --system --no-create-home --uid 1000 appuser && chown -R appuser /app
+RUN adduser -D -u 1000 -s /sbin/nologin appuser && chown -R appuser /app
 USER appuser
 EXPOSE 8080
 
