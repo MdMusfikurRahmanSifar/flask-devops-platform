@@ -518,7 +518,7 @@ Both are provisioned from files in the repo — **nothing is configured through 
 
 | Dashboard | Panels |
 |---|---|
-| **Application** | Request rate (`rate(http_requests_total[5m])`), 5xx error rate, latency p50 / p95 / p99 (`histogram_quantile`), **Loki logs panel** filtered on `level="error"` and `service="app"` |
+| **Application** | Request rate (`rate(http_requests_total[5m])`), 5xx error rate, latency p50 / p95 / p99 (`histogram_quantile`), **Loki logs panel** (`{job="docker", service="app"} \| json`) — expand a line to filter by `level`, `path`, `request_id` |
 | **Host** | CPU, memory, disk (all mounts), network — from `node_exporter` |
 | **Containers** | Per-container CPU (`rate(container_cpu_usage_seconds_total[5m])`), memory (`container_memory_usage_bytes`), and **memory vs limit** (`container_memory_usage_bytes / container_spec_memory_limit_bytes`) from `cadvisor` |
 
@@ -564,7 +564,7 @@ All four alerts carry `severity: critical` (AppInstanceDown) or `severity: warni
 > **"An error spike appears on the Application dashboard. How do you find the cause using these tools?"**
 
 1. **Confirm the spike** — on the Application dashboard, the *Request rate* and *5xx error rate* panels use `sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m]))`. The spike is visible in both.
-2. **Pivot to logs in the same row** — the dashboard includes a Loki logs panel filtered on `{job="docker", service="app"} |= "error"`. The panel time range follows the dashboard time picker, so it's already scoped to the spike window. Click any log line to expand the full JSON body (`path`, `request_id`, `message`).
+2. **Pivot to logs in the same row** — the dashboard includes a Loki logs panel with `{job="docker", service="app"} | json`. The panel time range follows the dashboard time picker, so it's already scoped to the spike window. In the query, add a filter: `| level="ERROR"` (or `| level=~"ERROR|WARNING"`) to focus on failures. Click any log line to expand the full JSON body (`path`, `request_id`, `message`).
 3. **Explore (if you need more context)** — Grafana → Explore → Loki: `{job="docker", service="app"} | json | level="ERROR"`, or narrow to the failing route with `{job="docker", service="app"} | json | level="ERROR" | path="/foo"`.
 4. **Correlate with latency** — look at the p95/p99 latency panels on the same dashboard. If they rose together, the errors are the cause of the latency, not the other way round. If latency is flat but errors spike, it's a fast-failing path (e.g. 500 on a specific route).
 5. **Prometheus confirms the scope** — the metric `http_requests_total{route="/foo", status="500"}` gives the failing endpoint. The `HighErrorRate` alert rule (5% over 5m) would already have fired if the spike persists, and Alertmanager would have routed it.
