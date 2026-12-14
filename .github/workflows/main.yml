@@ -136,7 +136,7 @@ jobs:
           OUT=$(aws ssm send-command \
             --instance-ids "${{ vars.EC2_INSTANCE_ID }}" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\"aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${REGISTRY}\",\"docker pull ${IMG}\",\"docker rm -f app || true\",\"docker run -d --name app --restart unless-stopped -p 8080:8080 -e PORT=8080 -e APP_VERSION=${{ needs.build-push.outputs.tag_sha }} ${IMG}\"]" \
+            --parameters "commands=[\"aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${REGISTRY}\",\"docker pull ${IMG}\",\"docker rm -f app || true\",\"docker run -d --name app --restart unless-stopped -p 8080:8080 --log-driver awslogs --log-opt awslogs-group=/flask-devops/app --log-opt awslogs-region=${AWS_REGION} --log-opt awslogs-stream=app -e PORT=8080 -e APP_VERSION=${{ needs.build-push.outputs.tag_sha }} ${IMG}\"]" \
             --query 'Command.CommandId' --output text)
           
           # Don't fail immediately so we can print the output
@@ -165,9 +165,10 @@ jobs:
         if: failure() && steps.prev.outputs.previous != 'none'
         run: |
           PREV="${{ steps.prev.outputs.previous }}"
+          REGISTRY="${{ secrets.AWS_ACCOUNT_ID }}.dkr.ecr.${AWS_REGION}.amazonaws.com"
           OUT=$(aws ssm send-command \
             --instance-ids "${{ vars.EC2_INSTANCE_ID }}" \
             --document-name "AWS-RunShellScript" \
-            --parameters "commands=[\"docker rm -f app || true\",\"docker run -d --name app --restart unless-stopped -p 8080:8080 ${PREV}\"]" \
+            --parameters "commands=[\"aws ecr get-login-password --region ${AWS_REGION} | docker login --username AWS --password-stdin ${REGISTRY}\",\"docker pull ${PREV} || true\",\"docker rm -f app || true\",\"docker run -d --name app --restart unless-stopped -p 8080:8080 --log-driver awslogs --log-opt awslogs-group=/flask-devops/app --log-opt awslogs-region=${AWS_REGION} --log-opt awslogs-stream=app ${PREV}\"]" \
             --query 'Command.CommandId' --output text)
           aws ssm wait command-executed --command-id "$OUT" --instance-id "${{ vars.EC2_INSTANCE_ID }}"

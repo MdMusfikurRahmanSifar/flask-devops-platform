@@ -9,7 +9,7 @@ terraform {
 }
 
 provider "aws" {
-  region = "ap-south-1"
+  region = var.aws_region
 }
 
 
@@ -36,9 +36,20 @@ resource "aws_security_group" "app_sg" {
 
 # ── ECR ───────────────────────────────────────────────────────────────────
 resource "aws_ecr_repository" "app_repo" {
-  name                 = "flask-devops-platform"
+  name                 = var.ecr_repo
   image_tag_mutability = "MUTABLE"
   force_delete         = true
+}
+
+# ── CloudWatch Logs ───────────────────────────────────────────────────────
+resource "aws_cloudwatch_log_group" "app" {
+  name              = "/flask-devops/app"
+  retention_in_days = 30
+}
+
+resource "aws_iam_role_policy_attachment" "ec2_cwlogs" {
+  role       = aws_iam_role.ec2_role.name
+  policy_arn = "arn:aws:iam::aws:policy/CloudWatchAgentServerPolicy"
 }
 
 # ── IAM for EC2 ───────────────────────────────────────────────────────────
@@ -121,11 +132,26 @@ resource "aws_instance" "app_server" {
 
   user_data = <<-EOF
               #!/bin/bash
+              set -e
               apt-get update -y
               apt-get install -y docker.io awscli
               systemctl start docker
               systemctl enable docker
               usermod -aG docker ubuntu
+
+              # Docker daemon: ship container logs to CloudWatch Logs
+              cat > /etc/docker/daemon.json <<'DAEMON'
+              {"log-driver":"awslogs","log-opts":{"awslogs-group":"${aws_cloudwatch_log_group.app.name}","awslogs-region":"${var.aws_region}","awslogs-stream":"app"}}
+              DAEMON
+              systemctl restart docker
+
+              # Best-effort: pull + run the app container if an image exists in ECR.
+              # CI replaces this with the freshly built tag on first push.
+              ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+              REGISTRY="$ACCOUNT_ID.dkr.ecr.${var.aws_region}.amazonaws.com"
+              aws ecr get-login-password --region ${var.aws_region} | docker login --username AWS --password-stdin "$REGISTRY" || true
+              docker pull "$REGISTRY/${var.ecr_repo}:latest" || true
+              docker run -d --name app --restart unless-stopped -p 8080:8080 -e PORT=8080 "$REGISTRY/${var.ecr_repo}:latest" || true
               EOF
 
   tags = {

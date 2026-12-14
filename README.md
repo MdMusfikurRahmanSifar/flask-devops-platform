@@ -181,7 +181,7 @@ State is stored in S3 with native S3 locking (`use_lockfile = true`).
 │  docker.io + awscli  │    │  Prometheus ──scrape──▶ app, node-exporter,   │
 │  container: app      │    │                         cadvisor               │
 │  port 8080           │    │  Alloy ──docker SD──▶ Loki ──queries──┐        │
-│  logs → json-file    │    │                                       ▼       │
+│  logs → CloudWatch   │    │                                       ▼       │
 └──────────────────────┘    │                             Grafana (3000)    │
         ▲                   │                         provisioned dashboards│
         │                   │                                               │
@@ -315,7 +315,8 @@ docker build --network=host -t flask-devops-platform:local .
 | Healthcheck | python urllib `/health` (30s interval, 15s start period) |
 | Restart | `unless-stopped` |
 | Resource limits | `deploy.resources.limits: cpu 0.50, memory 256M` (reservations 0.10 / 128M) |
-| Log rotation | json-file 10 MB × 3 files |
+| Log rotation (local) | json-file 10 MB × 3 files |
+| Log driver (EC2 via CI) | `awslogs` → CloudWatch `/flask-devops/app` (30-day retention) |
 
 ---
 
@@ -373,7 +374,26 @@ docker build --network=host -t flask-devops-platform:local .
 | `aws_iam_openid_connect_provider.github` | GitHub Actions OIDC provider |
 | `aws_iam_role.github_actions` | trusted for `repo:*flask-devops-platform*`, attached: ECR PowerUser, SSM FullAccess, EC2 ReadOnly |
 | `aws_instance.app_server` | t3.micro, Ubuntu 22.04 (Canonical AMI), `user_data` installs `docker.io` + `awscli` |
+| `aws_cloudwatch_log_group.app` | `/flask-devops/app`, retention 30 days; Docker daemon uses `awslogs` driver |
 | **S3 remote state** | bucket `flask-devops-tfstate-050752609622`, key `prod/terraform.tfstate`, `encrypt = true`, `use_lockfile = true` |
+
+### Deployment evidence
+
+The full CI/CD pipeline ran successfully against the provisioned EC2 instance before resources were destroyed per task instructions. Evidence - GitHub Actions run for commit 2cdab1e:
+
+![GitHub Actions deploy run](docs/screenshots/gh-actions-deploy.png)
+
+Job graph: test pass, build-push pass, ECR push pass, SSM deploy pass, smoke test pass.
+
+terraform validate on the current code:
+
+    Success! The configuration is valid.
+
+### CI state after AWS teardown
+
+All AWS resources were destroyed after testing per the task instructions. Pushes after teardown (runs 7-11) fail at the AWS steps - the OIDC role, ECR repo, and EC2 instance no longer exist. Expected, not a bug.
+
+To keep the pipeline validating code after teardown, repo variables AWS_ENABLED=false and DEPLOY_ENABLED=false were set. Subsequent main runs execute test + build (no push, no deploy) and pass green. Last full-deploy green run: run 6 (2cdab1e).
 
 ### Outputs
 
@@ -551,11 +571,16 @@ All four alerts carry `severity: critical` (AppInstanceDown) or `severity: warni
 
 ### Screenshots
 
-| Dashboard | Screenshot |
-|---|---|
-| Application | `docs/screenshots/dashboard-app.png` |
-| Host | `docs/screenshots/dashboard-host.png` |
-| Containers | `docs/screenshots/dashboard-containers.png` |
+#### Application dashboard
+![Application dashboard](docs/screenshots/dashboard-app.png)
+
+#### Host dashboard
+![Host dashboard](docs/screenshots/dashboard-host.png)
+
+#### Containers dashboard
+![Containers dashboard](docs/screenshots/dashboard-containers.png)
+
+> See the Codespaces limitation note below for why the Containers dashboard is largely flat in this environment.
 
 > **Known limitation in GitHub Codespaces:** the Containers dashboard is provisioned correctly, but on Codespaces' nested Docker, cAdvisor cannot enumerate all sibling container cgroups (cgroup namespace isolation). Only the `buildkit` container is visible there, so the CPU/memory panels are essentially flat and "Memory usage vs limit" shows no data. On a standard EC2/bare-metal host with a non-namespaced cgroup tree, the same dashboard populates with every container. The JSON is the same in both environments; only the host's cgroup visibility differs.
 
@@ -757,7 +782,7 @@ Rough monthly cost in `ap-south-1` for the provisioned resources (1 instance, ~1
 | ECR storage | ~1 GB of tagged images | ~$0.10 |
 | ECR data transfer | image pulls by EC2 (same region) | ~$0 |
 | S3 state | < 1 MB, ~few writes | < $0.01 |
-| CloudWatch Logs | ~5 GB ingested, 30-day retention | ~$2.50 (if shipped — see *What I'd Improve*) |
+| CloudWatch Logs | ~5 GB ingested, 30-day retention (container awslogs driver) | ~$2.50 |
 | Data transfer out | small | ~$0 |
 | **Total (Free Tier active)** | | **~$1** |
 | **Total (out of free tier)** | | **~$11 / month** |
@@ -768,7 +793,6 @@ Add ~$10–15/mo per additional service for an ALB or additional EC2 instances (
 
 ## What I Would Improve With More Time
 
-- **CloudWatch Logs shipping** — the assessment asks for container logs → CloudWatch with retention. Currently the container uses the json-file driver and logs are not shipped to CloudWatch. A one-line change (`--log-driver awslogs --log-opt awslogs-group=/flask-devops/app --log-opt awslogs-region=ap-south-1` plus an `aws_cloudwatch_log_group` resource with `retention_in_days`) is missing.
 - **Staging environment** — `variables.tf` declares `github_repo` but `main.tf` hardcodes the region, instance type, and SG. A second directory `terraform/envs/staging/` (or per-env `.tfvars`) would let the same code provision both environments. The OIDC `sub` condition should be templated from `var.github_repo` too.
 - **Terraform `use_lockfile`** — requires Terraform ≥ 1.10. On 1.7.x, switch to a DynamoDB lock table.
 - **K8s Ingress manifest** — `kubectl port-forward` locally is fine; adding an Ingress (nginx, or a documented ALB Ingress for EKS) would be a one-file addition.
