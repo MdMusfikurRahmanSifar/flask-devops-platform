@@ -18,14 +18,14 @@ provider "aws" {
 resource "aws_security_group" "app_sg" {
   name        = "flask-devops-app-sg"
   description = "Allow HTTP traffic"
-  
+
   ingress {
     from_port   = 8080
     to_port     = 8080
     protocol    = "tcp"
     cidr_blocks = ["0.0.0.0/0"]
   }
-  
+
   egress {
     from_port   = 0
     to_port     = 0
@@ -47,8 +47,8 @@ resource "aws_iam_role" "ec2_role" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Action = "sts:AssumeRole"
-      Effect = "Allow"
+      Action    = "sts:AssumeRole"
+      Effect    = "Allow"
       Principal = { Service = "ec2.amazonaws.com" }
     }]
   })
@@ -81,12 +81,12 @@ resource "aws_iam_role" "github_actions" {
   assume_role_policy = jsonencode({
     Version = "2012-10-17"
     Statement = [{
-      Effect = "Allow"
+      Effect    = "Allow"
       Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
-      Action = "sts:AssumeRoleWithWebIdentity"
+      Action    = "sts:AssumeRoleWithWebIdentity"
       Condition = {
         StringEquals = { "token.actions.githubusercontent.com:aud" : "sts.amazonaws.com" },
-        StringLike = { "token.actions.githubusercontent.com:sub" : "repo:*flask-devops-platform*" }
+        StringLike   = { "token.actions.githubusercontent.com:sub" : "repo:*flask-devops-platform*" }
       }
     }]
   })
